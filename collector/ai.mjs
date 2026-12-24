@@ -201,7 +201,8 @@ export async function aiRun({ key, models, stories, publishers, follows, recaps 
   const keep = Object.fromEntries(Object.entries(recaps).filter(([id, r]) => stories.some(s => s.id === id) || now - new Date(r.at) < 30 * 864e5));
   let kept = merges.filter(m => now - new Date(m.at) < 4 * 864e5);
   const result = { recaps: keep, merges: kept, brief: null, status };
-  if (!key) return { ...result, status: { state: 'off', at } };
+  // a run without the key (the PC fallback) leaves the record of the edition GitHub wrote, or it would be written again
+  if (!key) return { ...result, status: status?.done && now - new Date(status.at) < 26 * 3600e3 ? status : { state: 'off', at } };
   const name = id => publishers.find(p => p.id === id)?.name || id;
   const call = (system, input, schema, order = models) => ask({ key, models: order, system, input, schema, deadline, fetchFn, ...(sleep ? { sleep } : {}) });
   const lite = models && models[0] === AI.models[0] ? AI.liteFirst : models;
