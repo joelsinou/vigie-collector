@@ -1,0 +1,23 @@
+name: Heartbeat
+# GitHub switches off schedules in a public repo after 60 days without a commit. Once a week this commits today's date, nothing else.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
+permissions:
+  contents: write
+jobs:
+  beat:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          date -u +%F > heartbeat.txt
+          git add heartbeat.txt
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Heartbeat"
+          git push

@@ -1,0 +1,12 @@
+{
+  "name": "vigie-collector",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "collect": "node collector/collect.mjs"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^4.5.0"
+  }
+}
