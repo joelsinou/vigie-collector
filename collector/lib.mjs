@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { XMLParser } from 'fast-xml-parser';
+import { feedParser } from './xml.mjs';
 import { placeOf, placesOf, regionsOf, homeOf, placeWords } from './places.mjs';
 import { tokenize, similarity, joins, setPlaceWords, setCommonWords, newCore, addToCore, coreOf, coreMatch, coreJoins, coreKeeps, coreFit, sameAcrossDays, videoJoins } from './storycore.mjs';
 export { tokenize, similarity, joins, setCommonWords, coreOf, coreMatch, coreJoins, coreKeeps, sameAcrossDays, sharedEventTerms, videoJoins } from './storycore.mjs';
@@ -7,7 +7,7 @@ setPlaceWords(placeWords());
 import { topicsOf } from './topics.mjs';
 import { attachVideos } from './videos.mjs';
 
-const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', textNodeName: '#text', processEntities: true, trimValues: true });
+const parser = feedParser();
 
 
 export const asArray = x => (x === undefined || x === null ? [] : Array.isArray(x) ? x : [x]);
@@ -75,9 +75,11 @@ function parseDate(s) {
 
 const OPINION = /\/(opinion|opinions|idees|idee|editorials?|commentisfree|tribune|tribunes|debats?|chroniques?)\//i;
 
-export function parseFeed(xml, pub, now = new Date()) {
+// strict: an answer that cannot be read as a feed is an error (so Source health says so), not a feed with no articles
+export function parseFeed(xml, pub, now = new Date(), { strict = false } = {}) {
   let doc;
-  try { doc = parser.parse(xml); } catch { return []; }
+  try { doc = parser.parse(xml); } catch (e) { if (strict) throw new Error('unreadable feed: ' + e.message); return []; }
+  if (strict && !doc.rss && !doc['rdf:RDF'] && !doc.feed) throw new Error('unreadable feed: not a news feed');
   let rawItems = [];
   if (doc.rss) rawItems = asArray(doc.rss.channel?.item);
   else if (doc['rdf:RDF']) rawItems = asArray(doc['rdf:RDF'].item);

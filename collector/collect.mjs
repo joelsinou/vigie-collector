@@ -55,7 +55,7 @@ async function readJob({ p, sec }) {
   try {
     let xml;
     try { xml = await fetchText(sec.feed); } catch (e) { if (/HTTP (4\d\d)/.test(String(e.message))) throw e; xml = await fetchText(sec.feed, 12000); } // one retry for timeouts / network errors
-    const items = parseFeed(xml, { ...p, sectionId: sec.id, opinion: sec.opinion }, now);
+    const items = parseFeed(xml, { ...p, sectionId: sec.id, opinion: sec.opinion }, now, { strict: true });
     h.ok = true; h.lastOk = now.toISOString(); h.items += items.length; h.sections[sec.id] = { ok: true, items: items.length };
     const top = newestDated(items); if (top && (!h.newest || top > new Date(h.newest).getTime())) h.newest = new Date(top).toISOString();
     articles.push(...items);

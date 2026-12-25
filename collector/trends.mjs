@@ -1,7 +1,7 @@
 // Trending now (round 6): Wikipedia's most-read pages and Google's daily trends, each linked to a Vigie story when one explains it.
 // Both are free and need no key. Google's trends feed is public but undocumented, so it may stop one day: the strip then shows Wikipedia only.
-import { XMLParser } from 'fast-xml-parser';
-const parser = new XMLParser({ ignoreAttributes: false, processEntities: true });
+import { feedParser } from './xml.mjs';
+const parser = feedParser();
 export const DEFAULT_GEOS = ['FR', 'CM', 'NG', 'US'];
 export const cleanGeos = l => (Array.isArray(l) ? [...new Set(l.filter(g => /^[A-Z]{2}$/.test(g)))].slice(0, 8) : null);
 const norm = s => String(s).toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();

@@ -1,10 +1,10 @@
 // Round 11 part B: videos in stories. The YouTube feed of each outlet's own channel is read; a video joins a story
 // only when its title says the same thing as that story's articles (a video alone never makes a story).
-import { XMLParser } from 'fast-xml-parser';
+import { feedParser } from './xml.mjs';
 import { articleId, cleanUrl, stripHtml, asArray, tokenize, similarity, joins, coreOf, videoTokens, videoJoins } from './lib.mjs';
 import { newCore, addToCore } from './storycore.mjs';
 
-const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', textNodeName: '#text', processEntities: true, trimValues: true });
+const parser = feedParser();
 const txt = v => (v && typeof v === 'object' ? (v['#text'] ?? '') : v ?? '').toString();
 
 // outlet id → the YouTube channel id of its own channel (the same channels as the Live tab; found from the PC 2026-12-03)
