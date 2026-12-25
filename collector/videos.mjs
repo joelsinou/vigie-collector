@@ -37,6 +37,29 @@ export function parseYtFeed(xml, pub, now = new Date()) {
   return out;
 }
 
+// Reads each outlet's channel. YouTube's feed server often answers 503 for some channels and not others (25 Dec 2026: 1 of 11 answered),
+// so a channel is tried again after a pause, and one that still fails keeps the videos read at an earlier collection.
+// before = state/videos.json {channels:{<outlet id>:{at, videos}}}. fresh = keeps only recent videos (lib.mjs filterArticles). Never throws.
+export async function readVideos(pubs, { get, before, now, fresh, waits = [6000, 14000], wait = ms => new Promise(r => setTimeout(r, ms)) }) {
+  const list = pubs.filter(p => YT_CHANNELS[p.id]), channels = {};
+  const health = { checked: list.length, ok: 0, kept: 0, videos: 0, attached: 0 };
+  await Promise.all(list.map(async p => {
+    let got = null;
+    for (let i = 0; !got && i <= waits.length; i++) {
+      if (i) await wait(waits[i - 1]);
+      try { const v = parseYtFeed(await get(ytFeedUrl(YT_CHANNELS[p.id])), p, now); if (v.length) got = v; } catch { /* tried again, then the kept ones */ }
+    }
+    if (got) { health.ok++; channels[p.id] = { at: now.toISOString(), videos: fresh(got) }; return; }
+    const old = before?.channels?.[p.id];
+    if (!old) return;
+    channels[p.id] = { at: old.at, videos: fresh(old.videos || []) };
+    if (channels[p.id].videos.length) health.kept++;
+  }));
+  const videos = list.flatMap(p => channels[p.id]?.videos || []);
+  health.videos = videos.length;
+  return { videos, health, state: { channels } };
+}
+
 // groups = array of article arrays (as groupArticles gives). Returns the videos that joined, groups are changed in place.
 export function attachVideos(groups, videos) {
   const toks = groups.map(g => g.map(a => tokenize(a.title)));

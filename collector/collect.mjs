@@ -12,7 +12,7 @@ import { planAlerts, sendAlerts, markBreaking } from './alerts.mjs';
 import { sendPush } from '../worker/push.js';
 import { buildOpenTv } from './tvopen.mjs';
 import { checkSiteChannels } from './sitech.mjs';
-import { YT_CHANNELS, ytFeedUrl, parseYtFeed } from './videos.mjs';
+import { readVideos } from './videos.mjs';
 import { parseFeed, parseGdacs, parseUsgs, filterArticles, makeStories, keepFirstSeen, newestDated, noOutletTail, updateArchive, adoptOlder, confirmHistory, withHistory, recheckStoryFile, splitOff, BODIES, pickLatest, needsGoogle } from './lib.mjs';
 
 import { RUN_ON, quietLog, tooSoon, ranBy } from './where.mjs';
@@ -42,6 +42,8 @@ const hiddenIds = new Set(overrides.hidden || []);
 const allPubs = [...cfg.publishers, ...userSources.map(u => ({ ...u, feed: u.feedUrl, paywall: 'free', addedByUser: true }))].map(p => ((overrides.trust || {})[p.id] ? { ...p, trust: overrides.trust[p.id] } : p));
 const hiddenPubs = allPubs.filter(p => hiddenIds.has(p.id));
 const pubs = allPubs.filter(p => !hiddenIds.has(p.id)); // hidden outlets are not read at all
+// started first and waited for below: its pauses between tries then cost no time
+const videosRun = load('state/videos.json', { old: false }).catch(() => null).then(before => readVideos(pubs, { get: u => fetchText(u, 6000), before, now, fresh: v => filterArticles(v, now) }));
 
 const health = {};
 let articles = [];
@@ -126,18 +128,10 @@ let outside = null;
 try { outside = await outsideRun(); } catch (e) { say('outside failed:', String(e.message || e).slice(0, 100)); }
 const previous = unpackToday(await load('today.json'));
 // round 11 part B: each outlet's own YouTube channel feed; a video only joins a story that already exists
-const videos = []; const ytHealth = { checked: 0, ok: 0, videos: 0, attached: 0 };
-try {
-  const list = pubs.filter(p => YT_CHANNELS[p.id]);
-  await Promise.all(list.map(async p => {
-    ytHealth.checked++;
-    try { const v = parseYtFeed(await fetchText(ytFeedUrl(YT_CHANNELS[p.id]), 6000), p, now); videos.push(...filterArticles(v, now)); ytHealth.ok++; } catch { /* a channel that does not answer is skipped this run */ }
-  }));
-} catch (e) { say('videos failed:', String(e.message || e).slice(0, 100)); }
-ytHealth.videos = videos.length;
+const { videos, health: ytHealth, state: videoState } = await videosRun;
 let stories = makeStories(articles, pubs, now, previous, videos);
 ytHealth.attached = stories.reduce((n, s) => n + s.articles.filter(a => a.kind === 'video').length, 0);
-say(`videos: ${ytHealth.ok}/${ytHealth.checked} channels, ${ytHealth.videos} videos, ${ytHealth.attached} joined a story`);
+say(`videos: ${ytHealth.ok}/${ytHealth.checked} channels answered, ${ytHealth.kept} kept from before, ${ytHealth.videos} videos, ${ytHealth.attached} joined a story`);
 stories = stories.slice(0, 120);
 
 // round 4: older stories keep their id, developments are remembered, stories with 3+ outlets get a file of their own
@@ -268,6 +262,7 @@ const leftMain = await putMany(store, {
   ...(ai?.status?.state && ai.status.state !== 'off' ? { 'ai/recaps.json': ai.recaps, 'ai/merges.json': ai.merges } : {}),
   ...(ai?.brief ? { 'brief/latest.json': ai.brief, [`brief/${ai.brief.date}-${ai.brief.edition}.json`]: ai.brief } : {}),
   'state/undated.json': firstSeen,
+  'state/videos.json': videoState,
   'latest.json': latest,
   ...(changed(prevSources, { publishers }) || store.fromKV.has('sources.json') ? { 'sources.json': { publishers } } : {}),
   'health.json': { checkedAt: now.toISOString(), feeds: health, runs, ranBy: ranBy(prevHealth?.ranBy, RUN_ON, now), ai: ai?.status || prevHealth?.ai || null, videos: ytHealth },
