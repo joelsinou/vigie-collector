@@ -274,7 +274,7 @@ const leftMain = await putMany(store, {
   ...(lastArchive ? { [`archive/${lastMonth}.json`]: lastArchive } : {}),
   ...(changed(prevIndex?.months, months) || store.fromKV.has('archive/index.json') ? { 'archive/index.json': index } : {}),
   'story/index.json': newIndex,
-  ...(outside ? { 'outside.json': outside } : {}),
+  ...(outside ? { 'state/outside.json': outside } : {}), // private: served only by /api/outside behind the passphrase
   ...(trending && trending.items.length ? { 'trending.json': trending } : {}),
 });
 if (leftMain.length) throw new Error('not saved: ' + leftMain.join(', '));
