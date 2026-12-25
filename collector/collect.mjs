@@ -13,7 +13,7 @@ import { sendPush } from '../worker/push.js';
 import { buildOpenTv } from './tvopen.mjs';
 import { checkSiteChannels } from './sitech.mjs';
 import { readVideos } from './videos.mjs';
-import { parseFeed, parseGdacs, parseUsgs, filterArticles, makeStories, keepFirstSeen, newestDated, noOutletTail, updateArchive, adoptOlder, confirmHistory, withHistory, recheckStoryFile, splitOff, BODIES, pickLatest, needsGoogle } from './lib.mjs';
+import { parseFeed, parseGdacs, parseUsgs, filterArticles, makeStories, keepFirstSeen, newestDated, noOutletTail, updateArchive, adoptOlder, confirmHistory, withHistory, recheckStoryFile, splitOff, BODIES, pickLatest, needsGoogle, hourCounts, dayCounts } from './lib.mjs';
 
 import { RUN_ON, quietLog, tooSoon, ranBy } from './where.mjs';
 
@@ -229,7 +229,11 @@ publishers.push({ id: 'gdacs', name: 'GDACS', domain: 'gdacs.org', country: 'XX'
 publishers.push({ id: 'usgs', name: 'USGS', domain: 'usgs.gov', country: 'US', lang: 'en', folder: 'world', trust: 3, paywall: 'free', site: 'https://earthquake.usgs.gov', youtube: null, addedByUser: false, sections: [] });
 
 // every article of the last 48 h, titles only, for the Sources tab (publisher pages, folder wire)
-const latest = { schema: 1, generatedAt: now.toISOString(), items: pickLatest(articles).map(a => ({ id: a.id, publisherId: a.publisherId, sectionId: a.sectionId, title: a.title, url: a.url, lang: a.lang, publishedAt: a.publishedAt, kind: a.kind, dateGuessed: a.dateGuessed || undefined })) };
+const latest = { schema: 1, generatedAt: now.toISOString(), items: pickLatest(articles).map(a => ({ id: a.id, publisherId: a.publisherId, sectionId: a.sectionId, title: a.title, url: a.url, lang: a.lang, publishedAt: a.publishedAt, kind: a.kind, dateGuessed: a.dateGuessed || undefined })), hours: hourCounts(articles, now) };
+{ // articles a day over two weeks, for the outlet page
+  const times = {}; for (const a of articles) (times[a.publisherId] ||= []).push(a.publishedAt);
+  for (const p of pubs) if (health[p.id]) health[p.id].days = dayCounts(prevHealth?.feeds?.[p.id]?.days, times[p.id] || [], now);
+}
 
 // round 8: full texts the feeds carried (max 150 a run, newest first), kept 14 days
 const textFiles = {};

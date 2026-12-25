@@ -520,6 +520,23 @@ export function pickLatest(articles, cap = 1200, per = 15) {
   const sorted = articles.filter(a => !a.signal).sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt)), n = new Map();
   return sorted.filter((a, i) => { const k = n.get(a.publisherId) || 0; n.set(a.publisherId, k + 1); return i < cap || k < per; });
 }
+// Outlet page (2026-12-25): how many articles each outlet published in each of the last 48 hours, one base-36 digit an hour (35 at most), oldest first
+export function hourCounts(articles, now) {
+  const H = 36e5, end = Math.floor(now.getTime() / H), by = {};
+  for (const a of articles) {
+    if (a.signal) continue; const i = Math.floor(new Date(a.publishedAt).getTime() / H) - end + 47; if (!(i >= 0 && i < 48)) continue;
+    (by[a.publisherId] ||= Array(48).fill(0))[i]++;
+  }
+  return { from: new Date((end - 47) * H).toISOString(), by: Object.fromEntries(Object.entries(by).map(([k, v]) => [k, v.map(n => Math.min(35, n).toString(36)).join('')])) };
+}
+// articles a day (UTC) over the last 14 days, one base-36 digit a day, "-" = not known; kept from run to run in health.json
+export function dayCounts(prev, times, now) {
+  const D = 864e5, end = Math.floor(now.getTime() / D), n = Array(14).fill('-');
+  if (prev && typeof prev.n === 'string' && prev.n.length === 14) { const back = end - Math.floor(new Date(prev.to).getTime() / D); if (back >= 0) for (let i = 0; i < 14 - back; i++) n[i] = prev.n[i + back]; }
+  const c = {}; for (const t of times) { const i = Math.floor(new Date(t).getTime() / D) - end + 13; if (i >= 12 && i <= 13) c[i] = (c[i] || 0) + 1; } // the 48 h window covers yesterday and today
+  for (const i of [12, 13]) n[i] = Math.min(35, Math.max(n[i] === '-' ? 0 : parseInt(n[i], 36), c[i] || 0)).toString(36);
+  return { to: new Date(end * D).toISOString().slice(0, 10), n: n.join('') };
+}
 // an outlet he added whose feed gives nothing is read through Google News at once (others wait 2 days of failures)
 // Google News ends every headline with the outlet's name ("… - CNN"); the app already shows the outlet beside it
 export const noOutletTail = title => title.replace(/ - (?:(?! - ).){2,40}$/, '') || title;
