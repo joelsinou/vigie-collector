@@ -13,7 +13,7 @@ import { sendPush } from '../worker/push.js';
 import { buildOpenTv } from './tvopen.mjs';
 import { checkSiteChannels } from './sitech.mjs';
 import { YT_CHANNELS, ytFeedUrl, parseYtFeed } from './videos.mjs';
-import { parseFeed, parseGdacs, parseUsgs, filterArticles, makeStories, updateArchive, adoptOlder, confirmHistory, withHistory, recheckStoryFile, splitOff, BODIES, pickLatest, needsGoogle } from './lib.mjs';
+import { parseFeed, parseGdacs, parseUsgs, filterArticles, makeStories, keepFirstSeen, newestDated, noOutletTail, updateArchive, adoptOlder, confirmHistory, withHistory, recheckStoryFile, splitOff, BODIES, pickLatest, needsGoogle } from './lib.mjs';
 
 import { RUN_ON, quietLog, tooSoon, ranBy } from './where.mjs';
 
@@ -57,6 +57,7 @@ async function readJob({ p, sec }) {
     try { xml = await fetchText(sec.feed); } catch (e) { if (/HTTP (4\d\d)/.test(String(e.message))) throw e; xml = await fetchText(sec.feed, 12000); } // one retry for timeouts / network errors
     const items = parseFeed(xml, { ...p, sectionId: sec.id, opinion: sec.opinion }, now);
     h.ok = true; h.lastOk = now.toISOString(); h.items += items.length; h.sections[sec.id] = { ok: true, items: items.length };
+    const top = newestDated(items); if (top && (!h.newest || top > new Date(h.newest).getTime())) h.newest = new Date(top).toISOString();
     articles.push(...items);
   } catch (e) {
     const msg = String(e.message || e).slice(0, 120);
@@ -82,6 +83,8 @@ for (const p of pubs) {
   try {
     const xml = await fetchText(`https://news.google.com/rss/search?q=site:${p.domain}&hl=${l}&gl=${g}&ceid=${g}:${l}`);
     const items = parseFeed(xml, { ...p, sectionId: p.id }, now);
+    for (const a of items) a.title = noOutletTail(a.title);
+    if (h.ok && h.items && newestDated(items) <= new Date(h.newest).getTime()) continue; // the outlet itself is quiet, not only its feed
     if (items.length) { h.ok = true; h.via = 'google'; h.lastOk = now.toISOString(); h.items = items.length; h.lastItemsAt = now.toISOString(); articles.push(...items); }
   } catch {}
 }
@@ -94,6 +97,7 @@ for (const s of cfg.signals) {
   } catch (e) { health[s.id] = { ok: false, lastOk: null, lastError: String(e.message || e).slice(0, 120), items: 0 }; }
 }
 
+const firstSeen = keepFirstSeen(articles, await load('state/undated.json', { old: false }), now);
 articles = filterArticles(articles, now);
 
 // round 5: for each follow he allowed to look beyond his sources, search Google News (EN and FR), drop what his own sources already have, keep the 15 latest
@@ -263,6 +267,7 @@ const leftMain = await putMany(store, {
   'state/written.json': plan.state(left),
   ...(ai?.status?.state && ai.status.state !== 'off' ? { 'ai/recaps.json': ai.recaps, 'ai/merges.json': ai.merges } : {}),
   ...(ai?.brief ? { 'brief/latest.json': ai.brief, [`brief/${ai.brief.date}-${ai.brief.edition}.json`]: ai.brief } : {}),
+  'state/undated.json': firstSeen,
   'latest.json': latest,
   ...(changed(prevSources, { publishers }) || store.fromKV.has('sources.json') ? { 'sources.json': { publishers } } : {}),
   'health.json': { checkedAt: now.toISOString(), feeds: health, runs, ranBy: ranBy(prevHealth?.ranBy, RUN_ON, now), ai: ai?.status || prevHealth?.ai || null, videos: ytHealth },

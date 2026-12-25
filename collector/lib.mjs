@@ -112,6 +112,27 @@ export function parseFeed(xml, pub, now = new Date()) {
       image: image ? { url: image, credit: pub.name } : null, dateGuessed,
     });
   }
+  // an undated article is never newer than the newest dated one beside it (CNN's feed stopped in 2023 and still lists undated ones)
+  const top = newestDated(out);
+  if (top && top < now.getTime()) for (const a of out) if (a.dateGuessed) a.publishedAt = new Date(top).toISOString();
+  return out;
+}
+// time (ms) of a feed's newest dated article, 0 when none has a date
+export const newestDated = items => items.reduce((m, a) => (a.dateGuessed ? m : Math.max(m, new Date(a.publishedAt).getTime())), 0);
+
+// Feeds without dates (Nikkei Asia, The Kathmandu Post): an article keeps the time it was first seen, instead of looking
+// new at every run; a day in its address (/2026/12/24/) caps it. Changes the articles, returns the memory to save
+// ({ id: [time, last day in the feed] }, forgotten 7 days after it left the feed).
+export function keepFirstSeen(articles, memory, now) {
+  const day = now.toISOString().slice(0, 10), limit = new Date(now.getTime() - 7 * 864e5).toISOString().slice(0, 10);
+  const out = Object.fromEntries(Object.entries(memory || {}).filter(([, v]) => v[1] >= limit));
+  for (const a of articles) {
+    if (!a.dateGuessed) continue;
+    const m = /\/(20\d\d)\/(\d\d?)\/(\d\d?)(?:\/|$)/.exec(a.url), end = m ? Date.UTC(+m[1], m[2] - 1, +m[3], 23, 59) : NaN;
+    const times = [a.publishedAt, out[a.id]?.[0], isNaN(end) ? null : new Date(end).toISOString()].filter(Boolean).sort();
+    a.publishedAt = times[0];
+    out[a.id] = [times[0], day];
+  }
   return out;
 }
 
@@ -498,8 +519,13 @@ export function pickLatest(articles, cap = 1200, per = 15) {
   return sorted.filter((a, i) => { const k = n.get(a.publisherId) || 0; n.set(a.publisherId, k + 1); return i < cap || k < per; });
 }
 // an outlet he added whose feed gives nothing is read through Google News at once (others wait 2 days of failures)
+// Google News ends every headline with the outlet's name ("… - CNN"); the app already shows the outlet beside it
+export const noOutletTail = title => title.replace(/ - (?:(?! - ).){2,40}$/, '') || title;
+// a feed that still answers but whose newest article is a month old has stopped (CNN, NHK, Le Soir): same help
+const FROZEN_DAYS = 30;
 export function needsGoogle(p, h, now) {
   if (!p.domain || /news.google.com/.test(p.feed || '')) return false;
   if (p.addedByUser && (!h.ok || !h.items) && !h.ownAt) return true;
+  if (h.ok && h.newest && now.getTime() - new Date(h.newest).getTime() > FROZEN_DAYS * 864e5) return true;
   return !h.ok && !!h.failSince && now.getTime() - new Date(h.failSince).getTime() >= 48 * 3600e3;
 }
