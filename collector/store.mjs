@@ -12,17 +12,19 @@ export function cloudStore({ token, account, kvId, bucket, fetch: f = globalThis
   const api = `https://api.cloudflare.com/client/v4/accounts/${account}`;
   const fromKV = new Set(); // files found only in KV: to be copied once
   let writes = 0;
-  // tries 3 times; a refusal other than "slow down" or a server error is not tried again
+  // tries 3 times; a refusal other than "slow down" or a server error is not tried again. "Slow down" (429) is the account's
+  // shared limit over 5 minutes (other apps use it too), so it gets 4 tries over about 70 seconds (with pause 1000)
   async function ask(url, opts, done) {
-    let last;
-    for (let i = 0; i < 3; i++) {
-      if (i) await wait(pause * i);
+    let last, slow = false;
+    for (let i = 0; i < (slow ? 4 : 3); i++) {
+      if (i) await wait(pause * (slow ? [5, 20, 45][i - 1] : i));
       try {
         const r = await f(url, { ...opts, headers: { authorization: `Bearer ${token}`, ...(opts.headers || {}) }, signal: AbortSignal.timeout(10000) });
         if (r.ok) return await done(r);
         const text = await r.text();
         // the file is missing; a missing bucket (code 10006) is an error
         if (r.status === 404 && (url.includes('/storage/kv/') || /10007|specified key does not exist/i.test(text))) return null;
+        slow ||= r.status === 429;
         last = new Error(`storage ${r.status} ${text.slice(0, 160)}`);
         if (r.status !== 429 && r.status < 500) break;
       } catch (e) { last = e; }
