@@ -18,6 +18,7 @@ export const isQuiet = (hm, { from, to }) => (from === to ? false : from < to ? 
 function muted(s, mutes = []) {
   const title = ' ' + norm(s.title) + ' ';
   if (mutes.some(m => m.type === 'keyword' && has([m.value], title))) return true;
+  if (mutes.some(m => m.type === 'story' && (m.value === s.id || (s.mergedIds || []).includes(m.value)))) return true; // hidden by his own tap
   const off = new Set(mutes.filter(m => m.type === 'publisher').map(m => m.value));
   return off.size > 0 && s.articles.every(a => off.has(a.publisherId));
 }
