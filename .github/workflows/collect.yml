@@ -3,6 +3,8 @@ name: Collect news
 # Never runs on pull requests, so nobody else's code can reach the secrets.
 on:
   workflow_dispatch:
+    inputs:
+      ai_again: { type: boolean, default: false, description: Write the current briefing again }
   schedule:
     - cron: '20,50 * * * *'
 permissions:
@@ -28,6 +30,7 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           COLLECT_ON: github
+          AI_AGAIN: ${{ inputs.ai_again }}
           MIN_AGE_MIN: ${{ github.event_name == 'schedule' && '40' || '0' }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "Not set up yet: no storage token, nothing collected."; exit 0; fi

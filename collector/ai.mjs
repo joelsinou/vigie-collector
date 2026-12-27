@@ -2,6 +2,7 @@
 // Three batched calls per edition: the briefing, French/English "same event" pairs, and story recaps.
 // Everything sent is collected headlines and teasers; everything received is checked before it is kept.
 import { gnQuery, gnUrl, parseGn } from '../worker/gnews.js';
+import { noOutletTail } from './lib.mjs';
 
 // ---- the one place that names the provider and model (checked 2026-11-25: both have a free tier) ----
 // G1 (2026-12-05, ids from ai.google.dev/gemini-api/docs/models): Flash for the briefing (quality), Flash-Lite first for routine work (merges, recaps)
@@ -26,6 +27,9 @@ export function outputText(j) {
   return parts.filter(c => c.type === 'text').map(c => c.text).join('') || j.output_text || '';
 }
 
+// which model answered and how the others refused: for the log, so a number or an error's name only, never its text
+export const aiLog = [];
+
 // one question, JSON back; the second model is tried when the first is over its limit or failing
 export async function ask({ key, models = AI.models, provider = AI.provider, system, input, schema, deadline, fetchFn = fetch, sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
   let last = Object.assign(new Error('no time'), { kind: 'error' });
@@ -35,9 +39,12 @@ export async function ask({ key, models = AI.models, provider = AI.provider, sys
       if (left < 3000) throw last;
       try {
         const text = await PROVIDERS[provider]({ key, model, system, input, schema, signal: AbortSignal.timeout(left), fetchFn });
-        return { data: JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '')), model };
+        const data = JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, ''));
+        aiLog.push(`${model} ok`);
+        return { data, model };
       } catch (e) {
         last = e; last.kind ||= 'error';
+        aiLog.push(`${model} ${/^HTTP \d+$/.test(e.message) ? e.message : e.name}`);
         if (last.kind === 'key') throw last;
         // over the limit: wait as Google says (or a growing delay) and ask again; if it asks for a long wait, try the other model instead
         const wait = last.retryMs || 3000 * 2 ** attempt;
@@ -103,14 +110,27 @@ function numberer(pubName) {
     get(ns, fallback = []) { const got = [...new Set((Array.isArray(ns) ? ns : []).filter(n => list[n - 1] && fallback.includes(n)))].slice(0, 4); return (got.length ? got : fallback.slice(0, 3)).map(n => list[n - 1]); },
   };
 }
-const block = (num, s, name, arts) => `STORY ${num} (${s.lang}, ${s.publisherCount} outlets): ${clip(s.title, 200)}\n` + arts.map(([n, a]) => `  [${n}] ${name(a.publisherId)}: ${clip(a.title, 180)}${a.summary ? ' | ' + clip(a.summary, 220) : ''}`).join('\n');
+// Google News ends a headline with the outlet's name; left in, the model copies it
+const bare = a => (/^https:\/\/news\.google\.com\//.test(a.url || '') ? noOutletTail(a.title) : a.title);
+const bareTitle = s => { const a = s.articles.find(x => x.title === s.title); return a ? bare(a) : s.title; };
+const block = (num, s, name, arts) => `STORY ${num} (${s.lang}, ${s.publisherCount} outlets): ${clip(bareTitle(s), 200)}\n` + arts.map(([n, a]) => `  [${n}] ${name(a.publisherId)}: ${clip(bare(a), 180)}${a.summary ? ' | ' + clip(a.summary, 220) : ''}`).join('\n');
 
 export function briefInput(stories, pubName) {
   const num = numberer(pubName), all = ranked(stories), top = all.slice(0, 10), radar = all.slice(10).filter(s => s.publisherCount >= 2).slice(0, 8);
   const rows = [...top, ...radar].map(s => ({ s, arts: pick(s, 3).map(a => [num.add(a), a]) }));
   const input = rows.map((r, i) => block(i + 1, r.s, pubName, r.arts)).join('\n\n')
-    + `\n\nWrite a briefing twice: "en" in English and "fr" in French (translate as needed). For each language:\n- overnight: one paragraph (max 90 words) on what happened, with the three most important stories' key phrase wrapped in **double asterisks**; "stories" lists the story numbers used.\n- items: one entry for each of stories 1 to ${top.length}: a short headline (max 12 words), why it matters (one sentence), what to watch (one sentence), and the article numbers in square brackets you used.\n- underRadar: one story ${radar.length ? `numbered ${top.length + 1} to ${rows.length}` : 'that deserves more attention'}: headline and one or two sentences.\n- watchNext: five things to watch next, each with its story number.`;
+    + `\n\nWrite a briefing twice: "en" in English and "fr" in French (translate as needed). For each language:\n- overnight: one paragraph (max 90 words) on what happened, in full sentences of your own, every word in that language; never paste a headline, say it again in your words. Wrap a short key phrase (2 to 6 words) of the three most important stories in **double asterisks**; "stories" lists the story numbers used.\n- items: one entry for each of stories 1 to ${top.length}: a short headline (max 12 words), why it matters (one sentence), what to watch (one sentence), and the article numbers in square brackets you used.\n- underRadar: one story ${radar.length ? `numbered ${top.length + 1} to ${rows.length}` : 'that deserves more attention'}: headline and one or two sentences.\n- watchNext: five things to watch next, each with its story number.`;
   return { input, rows, num, topN: top.length };
+}
+
+// a headline of the other language pasted in the paragraph becomes that story's own headline in the right language
+const same = s => clip(s, 300).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function noPasted(text, lang, rows, items) {
+  return text.replace(/\*\*([^*]+)\*\*/g, (all, x) => {
+    const hit = rows.find(({ s, arts }) => [{ title: bareTitle(s), lang: s.lang }, { title: s.title, lang: s.lang }, ...arts.flatMap(([, a]) => [{ title: a.title, lang: a.lang }, { title: bare(a), lang: a.lang }])].some(h => h.lang !== lang && same(h.title) === same(x)));
+    const own = hit && items.find(i => i.storyId === hit.s.id)?.headline;
+    return own ? `**${own}**` : all;
+  });
 }
 
 export function checkBrief(data, { rows, num, topN }) {
@@ -122,7 +142,7 @@ export function checkBrief(data, { rows, num, topN }) {
     const items = (d.items || []).filter(it => it && it.story >= 1 && it.story <= topN && row(it.story) && clean(it.why)).slice(0, 10)
       .filter((it, i, l) => l.findIndex(x => x.story === it.story) === i)
       .map(it => ({ storyId: row(it.story).s.id, headline: clean(it.headline, 140) || row(it.story).s.title, why: clean(it.why, 300), watch: clean(it.watch, 300), sources: num.get(it.articles, nums(it.story)) }));
-    const ovn = clean(d.overnight?.text, 900);
+    const ovn = noPasted(clean(d.overnight?.text, 900), lang, rows, items);
     const used = (d.overnight?.stories || []).filter(n => row(n)).slice(0, 4);
     const overnight = ovn ? { text: ovn, sources: (used.length ? used : [1, 2, 3].filter(n => row(n))).flatMap(n => num.get([], nums(n)).slice(0, 1)) } : null;
     if (!overnight || !items.length) continue;
