@@ -34,7 +34,8 @@ export const aiLog = [];
 // A model may hang without answering (2026-12-27: three evening briefings lost that way), so each later model keeps time of its own.
 const KEEP_MS = 25000;
 // what a step may use of the time left when `others` still have to come after it: at least an even share
-export const share = (left, others) => (others ? Math.max(left / (others + 1), left - KEEP_MS * others) : left);
+// whole milliseconds: AbortSignal.timeout refuses 15000.5, and the model was then skipped without being asked
+export const share = (left, others) => Math.floor(others ? Math.max(left / (others + 1), left - KEEP_MS * others) : left);
 export async function ask({ key, models = AI.models, provider = AI.provider, system, input, schema, deadline, fetchFn = fetch, sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
   let last = Object.assign(new Error('no time'), { kind: 'error' });
   for (const [i, model] of models.entries()) {
