@@ -30,13 +30,18 @@ export function outputText(j) {
 // which model answered and how the others refused: for the log, so a number or an error's name only, never its text
 export const aiLog = [];
 
-// one question, JSON back; the second model is tried when the first is over its limit or failing
+// one question, JSON back; the second model is tried when the first is over its limit, failing or silent.
+// A model may hang without answering (2026-12-27: three evening briefings lost that way), so each later model keeps time of its own.
+const KEEP_MS = 25000;
+// what a step may use of the time left when `others` still have to come after it: at least an even share
+export const share = (left, others) => (others ? Math.max(left / (others + 1), left - KEEP_MS * others) : left);
 export async function ask({ key, models = AI.models, provider = AI.provider, system, input, schema, deadline, fetchFn = fetch, sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
   let last = Object.assign(new Error('no time'), { kind: 'error' });
-  for (const model of models) {
+  for (const [i, model] of models.entries()) {
+    const until = Date.now() + share(deadline - Date.now(), models.length - 1 - i);
     for (let attempt = 0; attempt < 3; attempt++) {
-      const left = deadline - Date.now();
-      if (left < 3000) throw last;
+      const left = until - Date.now();
+      if (left < 3000) break;
       try {
         const text = await PROVIDERS[provider]({ key, model, system, input, schema, signal: AbortSignal.timeout(left), fetchFn });
         const data = JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, ''));
@@ -48,9 +53,9 @@ export async function ask({ key, models = AI.models, provider = AI.provider, sys
         if (last.kind === 'key') throw last;
         // over the limit: wait as Google says (or a growing delay) and ask again; if it asks for a long wait, try the other model instead
         const wait = last.retryMs || 3000 * 2 ** attempt;
-        if (last.kind === 'limit' && attempt < 2 && wait <= 20000 && deadline - Date.now() > wait + 6000) { await sleep(wait); continue; }
+        if (last.kind === 'limit' && attempt < 2 && wait <= 20000 && until - Date.now() > wait + 6000) { await sleep(wait); continue; }
         // Google is overloaded for a moment (503): the better model is asked once more before the other one
-        if (e.message === 'HTTP 503' && attempt === 0 && deadline - Date.now() > 20000) { await sleep(5000); continue; }
+        if (e.message === 'HTTP 503' && attempt === 0 && until - Date.now() > 20000) { await sleep(5000); continue; }
         break;
       }
     }
@@ -226,7 +231,7 @@ export async function aiRun({ key, models, stories, publishers, follows, recaps 
   // a run without the key (the PC fallback) leaves the record of the edition GitHub wrote, or it would be written again
   if (!key) return { ...result, status: status?.done && now - new Date(status.at) < 26 * 3600e3 ? status : { state: 'off', at } };
   const name = id => publishers.find(p => p.id === id)?.name || id;
-  const call = (system, input, schema, order = models) => ask({ key, models: order, system, input, schema, deadline, fetchFn, ...(sleep ? { sleep } : {}) });
+  const call = (system, input, schema, order = models, end = deadline) => ask({ key, models: order, system, input, schema, deadline: end, fetchFn, ...(sleep ? { sleep } : {}) });
   const lite = models && models[0] === AI.models[0] ? AI.liteFirst : models;
   if (status?.done === slot.id) {
     // fix 2026-12-12: a story that became a top story after the edition gets its recap at the next run (one small call
@@ -248,7 +253,7 @@ export async function aiRun({ key, models, stories, publishers, follows, recaps 
   const b = briefInput(stories, name), m = mergeInput(stories);
   const targets = recapTargets(stories, follows, keep, now);
   const settle = async f => { try { return { status: 'fulfilled', value: await f() }; } catch (reason) { return { status: 'rejected', reason }; } };
-  const brief = await settle(() => (b.rows.length ? call(SYSTEM, b.input, BRIEF_SCHEMA) : Promise.reject(Object.assign(new Error('no stories'), { kind: 'error' }))));
+  const brief = await settle(() => (b.rows.length ? call(SYSTEM, b.input, BRIEF_SCHEMA, models, Date.now() + share(deadline - Date.now(), 1)) : Promise.reject(Object.assign(new Error('no stories'), { kind: 'error' }))));
   await gap();
   const merge = await settle(() => call(SYSTEM, m.input, MERGE_SCHEMA, lite));
   await gap();

@@ -276,7 +276,8 @@ for (const a of articles.filter(a => a.fullText && BODIES.has(a.id)).sort((x, y)
 lap('lists');
 // round 9: the optional AI layer. Without the key nothing is asked and nothing changes. A failure never stops the run.
 // It used to get what was left of 52 seconds; on GitHub the news alone takes about 45, so it was never asked (2026-12-27).
-const AI_MS = 60000;
+// Two minutes: a model that hangs, then the other one, then the pairs and the recaps (see share() in ai.mjs)
+const AI_MS = 120000;
 let ai = null;
 const aiFrom = Date.now();
 try {
