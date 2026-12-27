@@ -23,6 +23,8 @@ const say = quietLog(RUN_ON); // on GitHub the log is public: only plain counts 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const T0 = Date.now();
 const now = new Date();
+const laps = []; let lapAt = T0;
+const lap = name => { const t = Date.now(); laps.push(`${name} ${((t - lapAt) / 1000).toFixed(1)}`); lapAt = t; }; // seconds per step, printed at the end
 const UA = 'Mozilla/5.0 (compatible; VigieBot/1.0)';
 
 const { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCT, KV_NAMESPACE_ID: NS, R2_BUCKET: BUCKET } = process.env;
@@ -47,6 +49,7 @@ const pubs = allPubs.filter(p => !hiddenIds.has(p.id)); // hidden outlets are no
 // started first and waited for below: its pauses between tries then cost no time
 const videosRun = load('state/videos.json', { old: false }).catch(() => null).then(before => readVideos(pubs, { get: u => fetchText(u, 6000), before, now, fresh: v => filterArticles(v, now) }));
 
+lap('settings');
 const health = {};
 let articles = [];
 // a publisher is one or more feeds ("sections"); health is kept per publisher, naming failing sections
@@ -54,6 +57,7 @@ const jobs = pubs.flatMap(p => (p.sections && p.sections.length ? p.sections : [
 // about 24 feeds at a time (asking ~130 at once made many time out on GitHub's runners)
 const queue = jobs.slice();
 await Promise.all(Array.from({ length: 24 }, async () => { for (let job; (job = queue.shift()); ) await readJob(job); }));
+lap('feeds');
 async function readJob({ p, sec }) {
   const h = health[p.id] || (health[p.id] = { ok: false, lastOk: null, lastError: '', items: 0, sections: {} });
   try {
@@ -92,6 +96,7 @@ for (const p of pubs) {
     if (items.length) { h.ok = true; h.via = 'google'; h.lastOk = now.toISOString(); h.items = items.length; h.lastItemsAt = now.toISOString(); articles.push(...items); }
   } catch {}
 }
+lap('google');
 for (const s of cfg.signals) {
   try {
     const body = await fetchText(s.url);
@@ -100,6 +105,7 @@ for (const s of cfg.signals) {
     health[s.id] = { ok: true, lastOk: now.toISOString(), lastError: '', items: items.length };
   } catch (e) { health[s.id] = { ok: false, lastOk: null, lastError: String(e.message || e).slice(0, 120), items: 0 }; }
 }
+lap('signals');
 
 const firstSeen = keepFirstSeen(articles, await load('state/undated.json', { old: false }), now);
 const fromFeeds = articles; // also what is older than 48 hours: the last posts of outlets that publish little
@@ -133,10 +139,12 @@ async function outsideRun() {
 }
 let outside = null;
 try { outside = await outsideRun(); } catch (e) { say('outside failed:', String(e.message || e).slice(0, 100)); }
+lap('follows');
 const previous = unpackToday(await load('today.json')), prevLow = unpackToday(await quietly('state/below.json', null));
 if (previous && prevLow) { const have = new Set(previous.stories.map(s => s.id)); previous.stories.push(...prevLow.stories.filter(s => !have.has(s.id))); } // so a story keeps its number below the cut too
 // round 11 part B: each outlet's own YouTube channel feed; a video only joins a story that already exists
 const { videos, health: ytHealth, state: videoState } = await videosRun;
+lap('videos');
 let stories = makeStories(articles, pubs, now, previous, videos);
 ytHealth.attached = stories.reduce((n, s) => n + s.articles.filter(a => a.kind === 'video').length, 0);
 say(`videos: ${ytHealth.ok}/${ytHealth.checked} channels answered, ${ytHealth.kept} kept from before, ${ytHealth.videos} videos, ${ytHealth.attached} joined a story`);
@@ -158,12 +166,14 @@ markBreaking(stories, previous, now);
 const pubMap = new Map(pubs.map(p => [p.id, p]));
 const prevById = new Map((previous?.stories || []).map(s => [s.id, s]));
 const listed = new Set(storyIndex.map(e => e.id)), known = new Set([...listed, ...keep.stories]);
+lap('grouping');
 const prevFull = new Map();
 const unread = new Set(); // a story file that could not be read is not written this time, or its history would be lost
 const toRead = stories.filter(s => known.has(s.id)).map(s => s.id);
 await Promise.all(Array.from({ length: 24 }, async () => {
   for (let id; (id = toRead.shift()); ) try { const [f, k] = await Promise.all([load(`story/${id}.json`), keep.stories.has(id) ? load(`kept/${id}.json`) : null]), l = f && k ? (k.lastUpdate > f.lastUpdate ? k : f) : f || k; if (l) prevFull.set(id, l); } catch { unread.add(id); }
 }));
+lap('history');
 // fix 2026-12-12: this run's articles must be the same story as the history they inherit (two event words in common),
 // else they get their own id and the older story gets back its own lines and title
 const restored = confirmHistory(stories, id => (unread.has(id) ? null : prevFull.get(id) || prevById.get(id) || null), pubMap, new Set([...known, ...stories.map(s => s.id)]));
@@ -198,6 +208,7 @@ await Promise.all(toCheck.map(async e => {
     e.title = r.file.title; e.lastUpdate = r.file.lastUpdate;
   } catch { /* tried again at the next run */ }
 }));
+lap('re-check');
 const inRun = new Set(stories.flatMap(s => s.articles.map(a => a.id)));
 const taken = new Set([...nowIds, ...storyIndex.map(e => e.id)]);
 const split = splitOff([...new Map(droppedNow.filter(a => !inRun.has(a.id)).map(a => [a.id, a])).values()], pubMap, now, taken, [...stories.map(s => s.title), ...storyIndex.map(e => e.title)]);
@@ -224,6 +235,7 @@ async function trendingRun() {
 }
 let trending = null;
 try { trending = await trendingRun(); say(`trending: ${trending.items.length} items, failed: ${trending.failed.join(', ') || 'none'}`); } catch (e) { say('trending failed:', String(e.message || e).slice(0, 100)); }
+lap('trending');
 
 const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: 'Europe/Paris' }).format(now));
 const edition = hour === 6 ? 'am' : hour === 19 ? 'pm' : 'rolling';
@@ -259,6 +271,7 @@ const latest = { schema: 1, generatedAt: now.toISOString(), items: pickLatest(ar
 const textFiles = {};
 for (const a of articles.filter(a => a.fullText && BODIES.has(a.id)).sort((x, y) => new Date(y.publishedAt) - new Date(x.publishedAt)).slice(0, 150)) textFiles['text/' + a.id + '.json'] = { id: a.id, paras: BODIES.get(a.id) };
 
+lap('lists');
 // round 9: the optional AI layer. Without the key nothing is asked and nothing changes. A failure never stops the run.
 let ai = null;
 try {
@@ -272,6 +285,7 @@ try {
   say(`ai: ${ai.status?.state || 'not due'}, recaps ${Object.keys(ai.recaps).length}, same-event pairs ${ai.merges.length}${ai.brief ? ', briefing written' : ''}`);
 } catch (e) { say('ai failed:', String(e.message || e).slice(0, 100)); }
 
+lap('ai');
 // today.json is packed (see pack.mjs); story and text files are written only when they changed, see writes.mjs
 const packedToday = packToday(today, id => !!storyFiles[`story/${id}.json`]);
 const plan = planWrites(Object.fromEntries(Object.entries(storyFiles).filter(([k]) => !unread.has(k.slice(6, -5)))), textFiles, await load('state/written.json', { old: false }), now);
@@ -280,6 +294,7 @@ const prevSources = await load('sources.json');
 
 // story and text files first, then the lists that point to them. One that fails is tried again at the next run.
 const left = await putMany(store, plan.write, T0 + 48000);
+lap('story files');
 // round N1: stories he follows or noted get a copy the 30-day rule does not reach (kept/), see keep.mjs
 const keptBefore = await quietly('state/kept.json', null);
 const kept = await keepStories({ ids: keep.stories, state: keptBefore || {}, files: storyFiles, own: ownFiles, index: storyIndex, load, now });
@@ -305,6 +320,7 @@ const leftMain = await putMany(store, {
 });
 if (leftMain.length) throw new Error('not saved: ' + leftMain.join(', '));
 
+lap('save');
 // round 15: the open TV list is re-checked once a day (one R2 write a day). A failure never stops the run.
 try {
   const prevTv = await load('tv/open.json');
@@ -333,10 +349,14 @@ try {
   }
 } catch (e) { say('alerts failed:', String(e.message || e).slice(0, 100)); }
 
+lap('tv and alerts');
 const ok = Object.values(health).filter(h => h.ok).length;
 const failed = Object.entries(health).filter(([, h]) => !h.ok).map(([id, h]) => `${id} (${h.lastError})`);
 say(`stories ${stories.length}, kept stories copied ${Object.keys(kept.write).length} of ${keep.stories.size}, story files ${Object.keys(storyFiles).length}, text files ${Object.keys(textFiles).length}, articles ${articles.length}, feeds ok ${ok}/${Object.keys(health).length}, ${((Date.now() - T0) / 1000).toFixed(1)}s, today.json ${(packBytes(packedToday) / 1024).toFixed(0)} KB, files written ${Object.keys(plan.write).length} (waiting ${plan.waiting}, failed ${left.length}, not readable ${unread.size}), ${store.writes} writes to ${store.name}, none to KV`);
 if (failed.length) say('failed:', failed.join('; '));
 const starter = new Set([...cfg.publishers, ...cfg.signals].map(p => p.id)), own = Object.entries(health).filter(([id]) => starter.has(id));
 say.count(`collected: ${ranked.length} stories, starter feeds ok ${own.filter(([, h]) => h.ok).length}/${own.length}, ${store.writes} files written, ${((Date.now() - T0) / 1000).toFixed(0)}s, ai ${ai?.status?.state || 'off'}`);
+say.count(`story files: ${Object.keys(plan.write).length} due, ${left.length} left for the next run`);
+say.count('seconds: ' + laps.join(', '));
+say('seconds: ' + laps.join(', '));
 say.count('starter feeds not read: ' + (own.filter(([, h]) => !h.ok).map(([id]) => id).join(', ') || 'none'));
