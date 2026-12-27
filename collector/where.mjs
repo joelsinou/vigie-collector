@@ -20,3 +20,6 @@ if (RUN_ON === 'github') for (const ev of ['uncaughtException', 'unhandledReject
 
 export const tooSoon = (last, now, minutes) => !!last && now - new Date(last) >= 0 && now - new Date(last) < minutes * 60e3;
 export const ranBy = (prev, on, now) => ({ ...(prev || {}), [on]: now.toISOString() });
+
+// the run's deadlines, counted from its start; extend() moves the ones still to come by the time a slow step took
+export function clock(start) { let extra = 0; return { extend: ms => { extra += Math.max(0, ms); }, due: ms => start + extra + ms }; }

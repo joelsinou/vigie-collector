@@ -17,12 +17,13 @@ import { checkSiteChannels } from './sitech.mjs';
 import { readVideos } from './videos.mjs';
 import { parseFeed, parseGdacs, parseUsgs, filterArticles, makeStories, keepFirstSeen, newestDated, noOutletTail, updateArchive, adoptOlder, confirmHistory, withHistory, recheckStoryFile, splitOff, BODIES, pickLatest, needsGoogle, hourCounts, dayCounts } from './lib.mjs';
 
-import { RUN_ON, quietLog, tooSoon, ranBy } from './where.mjs';
+import { RUN_ON, quietLog, tooSoon, ranBy, clock } from './where.mjs';
 
 const say = quietLog(RUN_ON); // on GitHub the log is public: only plain counts and starter outlets are printed
 const here = path.dirname(fileURLToPath(import.meta.url));
 const T0 = Date.now();
 const now = new Date();
+const time = clock(T0); // when each step must stop; the AI step has time of its own and moves the later ones
 const laps = []; let lapAt = T0;
 const lap = name => { const t = Date.now(); laps.push(`${name} ${((t - lapAt) / 1000).toFixed(1)}`); lapAt = t; }; // seconds per step, printed at the end
 const UA = 'Mozilla/5.0 (compatible; VigieBot/1.0)';
@@ -82,22 +83,22 @@ for (const [id, h] of Object.entries(health)) {
   h.ownAt = h.items ? now.toISOString() : (pv.ownAt || null); // when its own feed last gave items
 }
 // card 5: an outlet whose feed has failed for 2 days (refused, gone) is read through a Google News feed limited to its site; the original is tried every run and wins again as soon as it answers
-for (const p of pubs) {
-  const h = health[p.id]; if (!h) continue;
+const viaGoogle = pubs.slice(), signals = cfg.signals.slice(); // a few at a time, so one slow answer does not hold the rest
+async function readGoogle(p) {
+  const h = health[p.id]; if (!h) return;
   const pv = prevHealth?.feeds?.[p.id] || {};
   if (!h.ok) h.failSince = pv.failSince || now.toISOString();
-  if (!needsGoogle(p, h, now)) continue;
+  if (!needsGoogle(p, h, now)) return;
   const l = p.lang === 'fr' ? 'fr' : 'en', g = l === 'fr' ? 'FR' : 'US';
   try {
     const xml = await fetchText(`https://news.google.com/rss/search?q=site:${p.domain}&hl=${l}&gl=${g}&ceid=${g}:${l}`);
     const items = parseFeed(xml, { ...p, sectionId: p.id }, now);
     for (const a of items) a.title = noOutletTail(a.title);
-    if (h.ok && h.items && newestDated(items) <= new Date(h.newest).getTime()) continue; // the outlet itself is quiet, not only its feed
+    if (h.ok && h.items && newestDated(items) <= new Date(h.newest).getTime()) return; // the outlet itself is quiet, not only its feed
     if (items.length) { h.ok = true; h.via = 'google'; h.lastOk = now.toISOString(); h.items = items.length; h.lastItemsAt = now.toISOString(); articles.push(...items); }
   } catch {}
 }
-lap('google');
-for (const s of cfg.signals) {
+async function readSignal(s) {
   try {
     const body = await fetchText(s.url);
     const items = s.id === 'gdacs' ? parseGdacs(body, now) : parseUsgs(body, now);
@@ -105,7 +106,8 @@ for (const s of cfg.signals) {
     health[s.id] = { ok: true, lastOk: now.toISOString(), lastError: '', items: items.length };
   } catch (e) { health[s.id] = { ok: false, lastOk: null, lastError: String(e.message || e).slice(0, 120), items: 0 }; }
 }
-lap('signals');
+await Promise.all([...Array.from({ length: 4 }, async () => { for (let p; (p = viaGoogle.shift()); ) await readGoogle(p); }), ...signals.map(readSignal)]);
+lap('google and signals');
 
 const firstSeen = keepFirstSeen(articles, await load('state/undated.json', { old: false }), now);
 const fromFeeds = articles; // also what is older than 48 hours: the last posts of outlets that publish little
@@ -273,10 +275,13 @@ for (const a of articles.filter(a => a.fullText && BODIES.has(a.id)).sort((x, y)
 
 lap('lists');
 // round 9: the optional AI layer. Without the key nothing is asked and nothing changes. A failure never stops the run.
+// It used to get what was left of 52 seconds; on GitHub the news alone takes about 45, so it was never asked (2026-12-27).
+const AI_MS = 60000;
 let ai = null;
+const aiFrom = Date.now();
 try {
   const [recaps, merges] = await Promise.all([load('ai/recaps.json'), load('ai/merges.json')]);
-  ai = await aiRun({ key: process.env.GEMINI_API_KEY, models: process.env.AI_MODEL ? [process.env.AI_MODEL] : AI.models, stories: ranked, publishers, follows: cleanFollows(await load('user/follows.json')), recaps: recaps || {}, merges: merges || [], status: prevHealth?.ai || null, now, deadline: T0 + 52000 });
+  ai = await aiRun({ key: process.env.GEMINI_API_KEY, models: process.env.AI_MODEL ? [process.env.AI_MODEL] : AI.models, stories: ranked, publishers, follows: cleanFollows(await load('user/follows.json')), recaps: recaps || {}, merges: merges || [], status: prevHealth?.ai || null, now, deadline: aiFrom + AI_MS });
   today.stories = attach(today.stories, ai.recaps);
   for (const k of Object.keys(storyFiles)) storyFiles[k] = attach([storyFiles[k]], ai.recaps)[0];
   const inToday = new Set(today.stories.map(s => s.id));
@@ -285,6 +290,7 @@ try {
   say(`ai: ${ai.status?.state || 'not due'}, recaps ${Object.keys(ai.recaps).length}, same-event pairs ${ai.merges.length}${ai.brief ? ', briefing written' : ''}`);
 } catch (e) { say('ai failed:', String(e.message || e).slice(0, 100)); }
 
+time.extend(Date.now() - aiFrom);
 lap('ai');
 // today.json is packed (see pack.mjs); story and text files are written only when they changed, see writes.mjs
 const packedToday = packToday(today, id => !!storyFiles[`story/${id}.json`]);
@@ -293,12 +299,12 @@ const changed = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
 const prevSources = await load('sources.json');
 
 // story and text files first, then the lists that point to them. One that fails is tried again at the next run.
-const left = await putMany(store, plan.write, T0 + 48000);
+const left = await putMany(store, plan.write, time.due(70000));
 lap('story files');
 // round N1: stories he follows or noted get a copy the 30-day rule does not reach (kept/), see keep.mjs
 const keptBefore = await quietly('state/kept.json', null);
 const kept = await keepStories({ ids: keep.stories, state: keptBefore || {}, files: storyFiles, own: ownFiles, index: storyIndex, load, now });
-const keptState = kept.state(await putMany(store, kept.write, T0 + 50000));
+const keptState = kept.state(await putMany(store, kept.write, time.due(75000)));
 const leftMain = await putMany(store, {
   'today.json': packedToday,
   'state/below.json': packLow(low, now.toISOString()), // private: served only by /api/below behind the passphrase
@@ -343,7 +349,7 @@ try {
   if (vapid) {
     const before = (await load('push/state.json')) || {};
     const alerts = planAlerts({ stories: [...today.stories, ...low], subs, state: before, publishers, aiMerges: today.aiMerges || [], now });
-    const r = await sendAlerts(alerts, (sub, message) => sendPush(sub, message, vapid), T0 + 56000);
+    const r = await sendAlerts(alerts, (sub, message) => sendPush(sub, message, vapid), time.due(90000));
     if (changed(before, alerts.state)) await store.put('push/state.json', alerts.state);
     say(`alerts: ${subs.length} devices, ${r.ok} sent, ${r.failed} failed`);
   }
