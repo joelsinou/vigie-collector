@@ -49,6 +49,8 @@ export async function ask({ key, models = AI.models, provider = AI.provider, sys
         // over the limit: wait as Google says (or a growing delay) and ask again; if it asks for a long wait, try the other model instead
         const wait = last.retryMs || 3000 * 2 ** attempt;
         if (last.kind === 'limit' && attempt < 2 && wait <= 20000 && deadline - Date.now() > wait + 6000) { await sleep(wait); continue; }
+        // Google is overloaded for a moment (503): the better model is asked once more before the other one
+        if (e.message === 'HTTP 503' && attempt === 0 && deadline - Date.now() > 20000) { await sleep(5000); continue; }
         break;
       }
     }
