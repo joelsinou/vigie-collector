@@ -85,7 +85,8 @@ export function rightLang(text, lang) {
 }
 const count = (text, set) => String(text).toLowerCase().split(/[^a-zàâçéèêëîïôûùüœ]+/).filter(w => set.has(w)).length;
 // a headline has few small words: one of the other language and none of its own is enough to ask again, never enough to drop it
-const oddHeadline = (h, lang) => { const [own, other] = lang === 'fr' ? [FR_WORDS, EN_WORDS] : [EN_WORDS, FR_WORDS]; return !rightLang(h, lang) || (count(h, other) > 0 && !count(h, own)); };
+const oddHeadline = (h, lang) => { h = String(h).replace(/\bUN\b/g, ''); // the United Nations, not the French word
+  const [own, other] = lang === 'fr' ? [FR_WORDS, EN_WORDS] : [EN_WORDS, FR_WORDS]; return !rightLang(h, lang) || (count(h, other) > 0 && !count(h, own)); };
 // AI text is shown as plain text: no links, no markup (only **bold** stays, for the overnight read)
 const clean = (s, n = 600) => clip(String(s ?? '').replace(/https?:\/\/\S+/g, '').replace(/[<>]/g, '').replace(/^[#>*\-\s]+(?=\w)/, ''), n);
 
