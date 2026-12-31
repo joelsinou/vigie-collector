@@ -1,5 +1,5 @@
 // Round 9: the optional AI layer. Runs only with a key, only at the 06:30 and 19:00 (Paris) editions.
-// Three batched calls per edition: the briefing, French/English "same event" pairs, and story recaps.
+// Three batched calls per edition: the briefing, French/English "same event" pairs, and story recaps; one more only when parts of the briefing came in the other language.
 // Everything sent is collected headlines and teasers; everything received is checked before it is kept.
 import { gnQuery, gnUrl, parseGn } from '../worker/gnews.js';
 import { noOutletTail } from './lib.mjs';
@@ -83,6 +83,9 @@ export function rightLang(text, lang) {
   if (fr + en < 3) return true; // too short to judge
   return lang === 'fr' ? fr >= en : en >= fr;
 }
+const count = (text, set) => String(text).toLowerCase().split(/[^a-zàâçéèêëîïôûùüœ]+/).filter(w => set.has(w)).length;
+// a headline has few small words: one of the other language and none of its own is enough to ask again, never enough to drop it
+const oddHeadline = (h, lang) => { const [own, other] = lang === 'fr' ? [FR_WORDS, EN_WORDS] : [EN_WORDS, FR_WORDS]; return !rightLang(h, lang) || (count(h, other) > 0 && !count(h, own)); };
 // AI text is shown as plain text: no links, no markup (only **bold** stays, for the overnight read)
 const clean = (s, n = 600) => clip(String(s ?? '').replace(/https?:\/\/\S+/g, '').replace(/[<>]/g, '').replace(/^[#>*\-\s]+(?=\w)/, ''), n);
 
@@ -127,7 +130,7 @@ export function briefInput(stories, pubName) {
   const num = numberer(pubName), all = ranked(stories), top = all.slice(0, 10), radar = all.slice(10).filter(s => s.publisherCount >= 2).slice(0, 8);
   const rows = [...top, ...radar].map(s => ({ s, arts: pick(s, 3).map(a => [num.add(a), a]) }));
   const input = rows.map((r, i) => block(i + 1, r.s, pubName, r.arts)).join('\n\n')
-    + `\n\nWrite a briefing twice: "en" in English and "fr" in French (translate as needed). For each language:\n- overnight: one paragraph (max 90 words) on what happened, in full sentences of your own, every word in that language; never paste a headline, say it again in your words. Wrap a short key phrase (2 to 6 words) of the three most important stories in **double asterisks**; "stories" lists the story numbers used.\n- items: one entry for each of stories 1 to ${top.length}: a short headline (max 12 words), why it matters (one sentence), what to watch (one sentence), and the article numbers in square brackets you used.\n- underRadar: one story ${radar.length ? `numbered ${top.length + 1} to ${rows.length}` : 'that deserves more attention'}: headline and one or two sentences.\n- watchNext: five things to watch next, each with its story number.`;
+    + `\n\nWrite a briefing twice: "en" in English and "fr" in French (translate as needed). For each language:\n- overnight: one paragraph (max 90 words) on what happened, in full sentences of your own, every word in that language; never paste a headline, say it again in your words. Wrap a short key phrase (2 to 6 words) of the three most important stories in **double asterisks**; "stories" lists the story numbers used.\n- items: one entry for each of stories 1 to ${top.length}: a short headline (max 12 words), why it matters (one sentence), what to watch (one sentence), and the article numbers in square brackets you used.\n- underRadar: one story ${radar.length ? `numbered ${top.length + 1} to ${rows.length}` : 'that deserves more attention'}: headline and one or two sentences.\n- watchNext: five things to watch next, each with its story number.\nEvery headline and sentence under "en" is in English, also for a story marked (fr), and every one under "fr" is in French, also for a story marked (en).`;
   return { input, rows, num, topN: top.length };
 }
 
@@ -141,22 +144,47 @@ function noPasted(text, lang, rows, items) {
   });
 }
 
+// 2026-12-31: a whole briefing can be English with a few cards left in French (the language of their story). The parts written in the
+// other language are sent back once to be translated; checkBrief leaves out what is still wrong.
+const TRANSLATE_SCHEMA = obj({ texts: arr(obj({ id: N, text: S })) });
+export function wrongParts(data) {
+  const out = [];
+  for (const lang of ['en', 'fr']) {
+    const d = data?.[lang];
+    if (!d || !rightLang(d.overnight?.text || '', lang)) continue; // the whole language is wrong: checkBrief throws it away
+    const look = (o, keys) => {
+      if (!o || typeof o !== 'object') return;
+      const all = !rightLang(keys.filter(k => k !== 'watch').map(k => o[k] || '').join(' '), lang);
+      for (const k of keys) if (o[k] && (all || (k === 'headline' ? oddHeadline(o[k], lang) : !rightLang(o[k], lang)))) out.push({ lang, o, k });
+    };
+    for (const it of d.items || []) look(it, ['headline', 'why', 'watch']);
+    look(d.underRadar, ['headline', 'text']);
+    for (const w of d.watchNext || []) look(w, ['text']);
+  }
+  return out;
+}
+export const translateInput = parts => parts.map((p, i) => `${i + 1} (into ${p.lang === 'fr' ? 'French' : 'English'}) ${clip(p.o[p.k], 400)}`).join('\n')
+  + '\n\nTranslate every numbered text into the language in its brackets, with nothing added or left out; a text already in that language comes back unchanged. id = its number, text = the translation.';
+export function putTranslations(data, parts) {
+  for (const x of data?.texts || []) { const p = parts[x?.id - 1]; if (p && clean(x.text) && rightLang(x.text, p.lang)) p.o[p.k] = x.text; }
+}
+
 export function checkBrief(data, { rows, num, topN }) {
   const out = {};
   const row = n => rows[n - 1];
   const nums = n => row(n).arts.map(a => a[0]);
   for (const lang of ['en', 'fr']) {
     const d = data?.[lang]; if (!d) continue;
-    const items = (d.items || []).filter(it => it && it.story >= 1 && it.story <= topN && row(it.story) && clean(it.why)).slice(0, 10)
+    const items = (d.items || []).filter(it => it && it.story >= 1 && it.story <= topN && row(it.story) && clean(it.why) && rightLang([it.headline, it.why].join(' '), lang) && rightLang(it.why, lang)).slice(0, 10)
       .filter((it, i, l) => l.findIndex(x => x.story === it.story) === i)
-      .map(it => ({ storyId: row(it.story).s.id, headline: clean(it.headline, 140) || row(it.story).s.title, why: clean(it.why, 300), watch: clean(it.watch, 300), sources: num.get(it.articles, nums(it.story)) }));
+      .map(it => ({ storyId: row(it.story).s.id, headline: clean(it.headline, 140) || row(it.story).s.title, why: clean(it.why, 300), watch: rightLang(it.watch, lang) ? clean(it.watch, 300) : '', sources: num.get(it.articles, nums(it.story)) }));
     const ovn = noPasted(clean(d.overnight?.text, 900), lang, rows, items);
     const used = (d.overnight?.stories || []).filter(n => row(n)).slice(0, 4);
     const overnight = ovn ? { text: ovn, sources: (used.length ? used : [1, 2, 3].filter(n => row(n))).flatMap(n => num.get([], nums(n)).slice(0, 1)) } : null;
     if (!overnight || !items.length) continue;
     if (!rightLang([ovn, ...items.map(i => i.why)].join(' '), lang)) continue;
-    const u = d.underRadar, underRadar = u && row(u.story) && clean(u.text) ? { storyId: row(u.story).s.id, headline: clean(u.headline, 140) || row(u.story).s.title, text: clean(u.text, 400), sources: num.get([], nums(u.story)) } : null;
-    const watchNext = (d.watchNext || []).filter(w => w && row(w.story) && clean(w.text)).slice(0, 5).map(w => ({ storyId: row(w.story).s.id, text: clean(w.text, 240), sources: num.get([], nums(w.story)).slice(0, 2) }));
+    const u = d.underRadar, underRadar = u && row(u.story) && clean(u.text) && rightLang([u.headline, u.text].join(' '), lang) ? { storyId: row(u.story).s.id, headline: clean(u.headline, 140) || row(u.story).s.title, text: clean(u.text, 400), sources: num.get([], nums(u.story)) } : null;
+    const watchNext = (d.watchNext || []).filter(w => w && row(w.story) && clean(w.text) && rightLang(w.text, lang)).slice(0, 5).map(w => ({ storyId: row(w.story).s.id, text: clean(w.text, 240), sources: num.get([], nums(w.story)).slice(0, 2) }));
     out[lang] = { overnight, items, underRadar, watchNext };
   }
   return Object.keys(out).length ? out : null;
@@ -255,6 +283,13 @@ export async function aiRun({ key, models, stories, publishers, follows, recaps 
   const targets = recapTargets(stories, follows, keep, now);
   const settle = async f => { try { return { status: 'fulfilled', value: await f() }; } catch (reason) { return { status: 'rejected', reason }; } };
   const brief = await settle(() => (b.rows.length ? call(SYSTEM, b.input, BRIEF_SCHEMA, models, Date.now() + share(deadline - Date.now(), 1)) : Promise.reject(Object.assign(new Error('no stories'), { kind: 'error' }))));
+  const wrong = brief.status === 'fulfilled' ? wrongParts(brief.value.data) : [];
+  if (wrong.length) {
+    await gap();
+    const tr = await settle(() => call(SYSTEM, translateInput(wrong), TRANSLATE_SCHEMA, (lite || AI.liteFirst).slice(0, 1), Date.now() + share(deadline - Date.now(), 2)));
+    if (tr.status === 'fulfilled') putTranslations(tr.value.data, wrong);
+    aiLog.push(`other language: ${wrong.length} parts, ${wrongParts(brief.value.data).length} left`);
+  }
   await gap();
   const merge = await settle(() => call(SYSTEM, m.input, MERGE_SCHEMA, lite));
   await gap();
