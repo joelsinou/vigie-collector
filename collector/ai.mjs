@@ -127,11 +127,12 @@ const bare = a => (/^https:\/\/news\.google\.com\//.test(a.url || '') ? noOutlet
 const bareTitle = s => { const a = s.articles.find(x => x.title === s.title); return a ? bare(a) : s.title; };
 const block = (num, s, name, arts) => `STORY ${num} (${s.lang}, ${s.publisherCount} outlets): ${clip(bareTitle(s), 200)}\n` + arts.map(([n, a]) => `  [${n}] ${name(a.publisherId)}: ${clip(bare(a), 180)}${a.summary ? ' | ' + clip(a.summary, 220) : ''}`).join('\n');
 
-export function briefInput(stories, pubName) {
+export function briefInput(stories, pubName, edition = 'am') {
   const num = numberer(pubName), all = ranked(stories), top = all.slice(0, 10), radar = all.slice(10).filter(s => s.publisherCount >= 2).slice(0, 8);
   const rows = [...top, ...radar].map(s => ({ s, arts: pick(s, 3).map(a => [num.add(a), a]) }));
   const input = rows.map((r, i) => block(i + 1, r.s, pubName, r.arts)).join('\n\n')
-    + `\n\nWrite a briefing twice: "en" in English and "fr" in French (translate as needed). For each language:\n- overnight: one paragraph (max 90 words) on what happened, in full sentences of your own, every word in that language; never paste a headline, say it again in your words. Wrap a short key phrase (2 to 6 words) of the three most important stories in **double asterisks**; "stories" lists the story numbers used.\n- items: one entry for each of stories 1 to ${top.length}: a short headline (max 12 words), why it matters (one sentence), what to watch (one sentence), and the article numbers in square brackets you used.\n- underRadar: one story ${radar.length ? `numbered ${top.length + 1} to ${rows.length}` : 'that deserves more attention'}: headline and one or two sentences.\n- watchNext: five things to watch next, each with its story number.\nEvery headline and sentence under "en" is in English, also for a story marked (fr), and every one under "fr" is in French, also for a story marked (en).`;
+    + `\n\nWrite a briefing twice: "en" in English and "fr" in French (translate as needed). For each language:\n- overnight: one paragraph (max 90 words) on what happened, in full sentences of your own, every word in that language; never paste a headline, say it again in your words. Wrap a short key phrase (2 to 6 words) of the three most important stories in **double asterisks**; "stories" lists the story numbers used.\n- items: one entry for each of stories 1 to ${top.length}: a short headline (max 12 words), why it matters (one sentence), what to watch (one sentence), and the article numbers in square brackets you used.\n- underRadar: one story ${radar.length ? `numbered ${top.length + 1} to ${rows.length}` : 'that deserves more attention'}: headline and one or two sentences.\n- watchNext: five things to watch next, each with its story number.\nEvery headline and sentence under "en" is in English, also for a story marked (fr), and every one under "fr" is in French, also for a story marked (en).`
+    + (edition === 'pm' ? '\nThis is the evening edition, about the day now ending: say "today" (French "aujourd\'hui"), never "overnight", "last night" or "cette nuit", whatever the field is called.' : '');
   return { input, rows, num, topN: top.length };
 }
 
@@ -280,7 +281,7 @@ export async function aiRun({ key, models, stories, publishers, follows, recaps 
   const tries = status?.slot === slot.id ? status.tries || 0 : 0;
   if (tries >= 4 || deadline - Date.now() < 8000) return result; // try again at the next run (or the next edition)
   const gap = () => (sleep || (ms => new Promise(r => setTimeout(r, ms))))(1500); // one call at a time, a short gap between
-  const b = briefInput(stories, name), m = mergeInput(stories);
+  const b = briefInput(stories, name, slot.edition), m = mergeInput(stories);
   const targets = recapTargets(stories, follows, keep, now);
   const settle = async f => { try { return { status: 'fulfilled', value: await f() }; } catch (reason) { return { status: 'rejected', reason }; } };
   const brief = await settle(() => (b.rows.length ? call(SYSTEM, b.input, BRIEF_SCHEMA, models, Date.now() + share(deadline - Date.now(), 1)) : Promise.reject(Object.assign(new Error('no stories'), { kind: 'error' }))));
