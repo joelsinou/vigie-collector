@@ -91,7 +91,7 @@
 {"id":"finance","name":"Personal Finance","feed":"https://feeds.content.dowjones.io/public/rss/RSSPersonalFinance"}]},
 {"id":"dailypost","name":"Daily Post Nigeria","domain":"dailypost.ng","country":"NG","lang":"en","folder":"news","trust":2,"paywall":"free","feed":"https://dailypost.ng/feed/"},
 {"id":"legit","name":"Legit.ng","domain":"legit.ng","country":"NG","lang":"en","folder":"news","trust":2,"paywall":"free","feed":"https://www.legit.ng/rss/all.rss"},
-{"id":"sunnews","name":"The Sun Nigeria","domain":"sunnewsonline.com","country":"NG","lang":"en","folder":"news","trust":2,"paywall":"free","feed":"https://sunnewsonline.com/feed/"},
+{"id":"sunnews","name":"The Sun Nigeria","domain":"thesun.ng","country":"NG","lang":"en","folder":"news","trust":2,"paywall":"free","feed":"https://thesun.ng/feed/"},
 {"id":"instablog","name":"Instablog9ja","domain":"instablog9ja.com","country":"NG","lang":"en","folder":"news","trust":3,"paywall":"free","feed":"https://www.instablog9ja.com/feed/"},
 {"id":"scmp","name":"South China Morning Post","domain":"scmp.com","country":"HK","lang":"en","folder":"world","trust":1,"paywall":"free","feed":"https://www.scmp.com/rss/91/feed"},
 {"id":"nikkei","name":"Nikkei Asia","domain":"asia.nikkei.com","country":"JP","lang":"en","folder":"world","trust":1,"paywall":"metered","feed":"https://asia.nikkei.com/rss/feed/nar"},
