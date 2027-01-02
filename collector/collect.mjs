@@ -15,7 +15,7 @@ import { sendPush } from '../worker/push.js';
 import { buildOpenTv } from './tvopen.mjs';
 import { checkSiteChannels } from './sitech.mjs';
 import { readVideos } from './videos.mjs';
-import { parseFeed, parseGdacs, parseUsgs, filterArticles, makeStories, keepFirstSeen, newestDated, noOutletTail, updateArchive, adoptOlder, confirmHistory, withHistory, recheckStoryFile, splitOff, BODIES, pickLatest, needsGoogle, hourCounts, dayCounts } from './lib.mjs';
+import { parseFeed, parseGdacs, parseUsgs, filterArticles, makeStories, keepFirstSeen, newestDated, noOutletTail, updateArchive, adoptOlder, confirmHistory, withHistory, recheckStoryFile, splitOff, BODIES, pickLatest, needsGoogle, askTwice, hourCounts, dayCounts } from './lib.mjs';
 
 import { RUN_ON, quietLog, tooSoon, ranBy, clock } from './where.mjs';
 
@@ -91,12 +91,13 @@ async function readGoogle(p) {
   if (!needsGoogle(p, h, now)) return;
   const l = p.lang === 'fr' ? 'fr' : 'en', g = l === 'fr' ? 'FR' : 'US';
   try {
-    const xml = await fetchText(`https://news.google.com/rss/search?q=site:${p.domain}&hl=${l}&gl=${g}&ceid=${g}:${l}`);
+    const xml = await askTwice(fetchText, `https://news.google.com/rss/search?q=site:${p.domain}&hl=${l}&gl=${g}&ceid=${g}:${l}`);
     const items = parseFeed(xml, { ...p, sectionId: p.id }, now);
     for (const a of items) a.title = noOutletTail(a.title);
     if (h.ok && h.items && newestDated(items) <= new Date(h.newest).getTime()) return; // the outlet itself is quiet, not only its feed
+    if (!items.length) h.googleError = 'no articles';
     if (items.length) { h.ok = true; h.via = 'google'; h.lastOk = now.toISOString(); h.items = items.length; h.lastItemsAt = now.toISOString(); articles.push(...items); }
-  } catch {}
+  } catch (e) { h.googleError = String(e.message || e).slice(0, 120); } // kept in health.json: why the other way failed too
 }
 async function readSignal(s) {
   try {
@@ -368,3 +369,4 @@ if (aiLog.length) say.count('ai answers: ' + aiLog.join(', '));
 say.count('seconds: ' + laps.join(', '));
 say('seconds: ' + laps.join(', '));
 say.count('starter feeds not read: ' + (own.filter(([, h]) => !h.ok).map(([id]) => id).join(', ') || 'none'));
+say.count('Google News gave nothing: ' + (own.filter(([, h]) => h.googleError).map(([id, h]) => `${id} (${h.googleError})`).join(', ') || 'none'));

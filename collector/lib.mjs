@@ -542,6 +542,10 @@ export function dayCounts(prev, times, now) {
 export const noOutletTail = title => title.replace(/ - (?:(?! - ).){2,40}$/, '') || title;
 // a feed that still answers but whose newest article is a month old has stopped (CNN, NHK, Le Soir): same help
 const FROZEN_DAYS = 30;
+// Google News sometimes refuses one request from the online collector and answers the next: ask a second time
+export async function askTwice(get, url, wait = 3000) {
+  try { return await get(url); } catch { await new Promise(r => setTimeout(r, wait)); return get(url, 15000); }
+}
 export function needsGoogle(p, h, now) {
   if (!p.domain || /news.google.com/.test(p.feed || '')) return false;
   if (p.addedByUser && (!h.ok || !h.items) && !h.ownAt) return true;
